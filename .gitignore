@@ -1,0 +1,50 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+
+# Virtual environments
+venv/
+ENV/
+env/
+
+# IDEs
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Jupyter Notebook
+.ipynb_checkpoints
+
+# PyTorch checkpoints
+*.pth
+*.pt
+
+# Data and experiments (exclude large files)
+experiments/
+output/
+results/
+logs/
+*.log
+
+# Test and verification scripts
+test_*.py
+verify_*.py
+
+# Temporary files
+*.tmp
+*.bak
+.DS_Store
+Thumbs.db
+
+/training_log.txt
+/training_log2.txt
+/training_log3.txt
+
+/Curasao/
+/IUI3-RedSea/
+/.claude/
