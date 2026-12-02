@@ -82,7 +82,7 @@ def in_bounds(xyz, scene_bounds_xxyyzz):
     return True
 
 
-def readColmapCameras(cam_extrinsics, cam_intrinsics, images_folder, scale_xyz=1.0, scene_bounds_xxyyzz=None):
+def readColmapCameras(cam_extrinsics, cam_intrinsics, images_folder, scale_xyz=1.0, scene_bounds_xxyyzz=None, aligned_depth_dir="depths_aligned", source_path=None):
     cam_infos = []
     num_skipped = 0
     for idx, key in enumerate(cam_extrinsics):
@@ -188,11 +188,11 @@ def readColmapCameras(cam_extrinsics, cam_intrinsics, images_folder, scale_xyz=1
         #     )
 
         # depth_image = Image.fromarray(depth_array)
-        scene_root = Path(images_folder).parent
+        scene_root = Path(source_path) if source_path is not None else Path(images_folder).parent
 
         # The report lists only the aligned training views.
         report_path = (
-            scene_root / "depths_aligned" / "alignment_report.json"
+            scene_root / aligned_depth_dir / "alignment_report.json"
         )
 
         if not report_path.is_file():
@@ -216,7 +216,7 @@ def readColmapCameras(cam_extrinsics, cam_intrinsics, images_folder, scale_xyz=1
 
         prior_name = Path(extr.name).stem + ".pt"
         depth_image_path = (
-            scene_root / "depths_aligned" / prior_name
+            scene_root / aligned_depth_dir / prior_name
         )
 
         depth_image = None
@@ -395,7 +395,7 @@ SEATHRU_NERF_DATASET = {
     },
 }
 
-def readColmapSceneInfo(path, images, eval, llffhold=8, subsample=0, skip_first=0, start_cam=-1, end_cam=-1, rescale_units=1, scene_bounds_xxyyzz=None):
+def readColmapSceneInfo(path, images, eval, llffhold=8, subsample=0, skip_first=0, start_cam=-1, end_cam=-1, rescale_units=1, scene_bounds_xxyyzz=None, aligned_depth_dir="depths_aligned"):
     try:
         cameras_extrinsic_file = os.path.join(path, "sparse/0", "images.bin")
         cameras_intrinsic_file = os.path.join(path, "sparse/0", "cameras.bin")
@@ -408,7 +408,7 @@ def readColmapSceneInfo(path, images, eval, llffhold=8, subsample=0, skip_first=
         cam_intrinsics = read_intrinsics_text(cameras_intrinsic_file)
 
     reading_dir = "images" if images == None else images
-    cam_infos_unsorted = readColmapCameras(cam_extrinsics=cam_extrinsics, cam_intrinsics=cam_intrinsics, images_folder=os.path.join(path, reading_dir), scale_xyz=rescale_units, scene_bounds_xxyyzz=scene_bounds_xxyyzz)
+    cam_infos_unsorted = readColmapCameras(cam_extrinsics=cam_extrinsics, cam_intrinsics=cam_intrinsics, images_folder=os.path.join(path, reading_dir), scale_xyz=rescale_units, scene_bounds_xxyyzz=scene_bounds_xxyyzz, aligned_depth_dir=aligned_depth_dir, source_path=path)
     cam_infos = sorted(cam_infos_unsorted.copy(), key = lambda x : x.image_name)
 
     dataset = None

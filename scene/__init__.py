@@ -40,7 +40,7 @@ class Scene:
         self.train_cameras = {}
         self.test_cameras = {}
         if os.path.exists(os.path.join(args.source_path, "sparse")):
-            scene_info = sceneLoadTypeCallbacks["Colmap"](args.source_path, args.images, args.eval, subsample=args.subsample, skip_first=args.skip_first_n_images, start_cam=args.start_cam, end_cam=args.end_cam, rescale_units=args.rescale_units, scene_bounds_xxyyzz=args.scene_bounds_xxyyzz)
+            scene_info = sceneLoadTypeCallbacks["Colmap"](args.source_path, args.images, args.eval, subsample=args.subsample, skip_first=args.skip_first_n_images, start_cam=args.start_cam, end_cam=args.end_cam, rescale_units=args.rescale_units, scene_bounds_xxyyzz=args.scene_bounds_xxyyzz, aligned_depth_dir=getattr(args, "aligned_depth_dir", None) or "depths_aligned")
         elif os.path.exists(os.path.join(args.source_path, "transforms_train.json")):
             print("Found transforms_train.json file, assuming Blender data set!")
             scene_info = sceneLoadTypeCallbacks["Blender"](args.source_path, args.white_background, args.eval)

@@ -1,4 +1,6 @@
+import argparse
 import json
+from pathlib import Path
 from PIL import Image
 import cv2
 import numpy as np
@@ -22,7 +24,18 @@ RESCALE_UNITS = 1.0
 
 
 def main():
-    sparse = SCENE / "sparse" / "0"
+    parser = argparse.ArgumentParser(description="Align inverse-depth priors to COLMAP.")
+    parser.add_argument("--scene", type=Path, default=SCENE)
+    parser.add_argument("--prior-dir", default="depths")
+    parser.add_argument("--output-dir", default="depths_aligned_composite_v2")
+    parser.add_argument("--eval", action=argparse.BooleanOptionalAction, default=EVAL)
+    parser.add_argument("--rescale-units", type=float, default=RESCALE_UNITS)
+    args = parser.parse_args()
+    if not np.isfinite(args.rescale_units) or args.rescale_units <= 0:
+        parser.error("--rescale-units must be finite and positive")
+
+    prior_dir = args.scene / args.prior_dir
+    sparse = args.scene / "sparse" / "0"
 
     cameras = loader.read_intrinsics_binary(
         str(sparse / "cameras.bin")
@@ -43,10 +56,10 @@ def main():
     train_views = [
         image
         for index, image in enumerate(ordered)
-        if not EVAL or index % LLFFHOLD != 0
+        if not args.eval or index % LLFFHOLD != 0
     ]
 
-    output_dir = SCENE / "depths_aligned_composite_v2"
+    output_dir = args.scene / args.output_dir
 
     # Avoid mixing this run with an existing alignment.
     if output_dir.exists():
@@ -59,19 +72,16 @@ def main():
     reports = []
     rng = np.random.default_rng(0)
 
-    print("Scene:", SCENE)
+    print("Scene:", args.scene)
     print("Training views:", len(train_views))
     print("Output:", output_dir)
 
     for image in train_views:
         camera = cameras[image.camera_id]
         stem = image.name.split("/")[-1].rsplit(".", 1)[0]
-        prior_path = SCENE / "depths" / (stem + ".pt")
-
-        stem = image.name.split("/")[-1].rsplit(".", 1)[0]
-        pt_path = SCENE / "depths" / (stem + ".pt")
-        npy_path = SCENE / "depths" / (stem + ".npy")
-        png_path = SCENE / "depths" / (stem + ".png")
+        pt_path = prior_dir / (stem + ".pt")
+        npy_path = prior_dir / (stem + ".npy")
+        png_path = prior_dir / (stem + ".png")
 
         if pt_path.is_file() and npy_path.is_file():
             raise RuntimeError(
@@ -264,7 +274,7 @@ def main():
 
         aligned = np.zeros(prior.shape, dtype=np.float32)
 
-        converted = RESCALE_UNITS / inverse_map[valid]
+        converted = args.rescale_units / inverse_map[valid]
 
         if (
             not np.isfinite(converted).all()
@@ -321,10 +331,10 @@ def main():
         })
 
     report = {
-        "scene": str(SCENE),
+        "scene": str(args.scene),
         "formula": "Z = rescale_units / (a * prediction + b)",
-        "rescale_units": RESCALE_UNITS,
-        "eval": EVAL,
+        "rescale_units": args.rescale_units,
+        "eval": args.eval,
         "llffhold": LLFFHOLD,
         "views": reports,
     }

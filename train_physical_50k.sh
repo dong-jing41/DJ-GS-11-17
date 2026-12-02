@@ -2,7 +2,7 @@
 # Training script for physical model to 30000 iterations
 
 export CUDA_VISIBLE_DEVICES=0
-DATASET="/2TB/water-splatting.3/underwater dataset/coral_undistorted"
+DATASET="${DATASET:-/2TB/water-splatting.3/underwater dataset/coral_undistorted}"
 OUTPUT="${DATASET}/experiments/coral_tau0.2-$(date +%Y%m%d_%H%M%S)"
 
 echo "============================================"
@@ -20,6 +20,7 @@ cp "${DATASET}/masks_aligned/mask_report.json" "${OUTPUT}mask_report.json"
 
 python train.py \
     -s "${DATASET}" \
+    --aligned_depth_dir "${ALIGNED_DEPTH_DIR:-depths_aligned}" \
     -m "${OUTPUT}" \
     --iterations 30000 \
     --test_iterations 30000 \

@@ -65,3 +65,37 @@ python train.py \
   year      = {2024},
 }
 ```
+
+## Depth Pro 2 depth priors
+
+Use a separate Python 3.11+ environment for Apple's Depth Pro 2
+(PyTorch 2.7+). Keep the existing training environment for COLMAP alignment
+and training. Install the reviewed upstream version in the inference environment:
+
+```bash
+python -m pip install 'git+https://github.com/apple-aiml-research/ml-depth-pro-2.git@aa389cbb0b74341664ed663a0966c859905cd6c0'
+```
+
+From the repository root, set `DATASET` to the undistorted scene root with
+`images/` and `sparse/0/`. The first run downloads the Apple model weights.
+
+```bash
+export DATASET='/2TB/water-splatting.3/underwater dataset/coral_undistorted'
+python precompute_depth_pro2.py --scene "$DATASET"
+```
+
+The script writes float32 inverse-depth tensors to `depths_pro2/`. It processes
+the COLMAP images independently. Switch back to the training environment:
+
+```bash
+conda activate seasplat_py310
+python align_depth_priors.py --scene "$DATASET" --prior-dir depths_pro2 --output-dir depths_aligned_pro2 --eval
+ALIGNED_DEPTH_DIR=depths_aligned_pro2 bash train_physical_50k.sh
+```
+
+The alignment retains the project's held-out COLMAP checks. Inspect
+`depths_aligned_pro2/alignment_report.json` for the enabled views before training.
+For other training launchers, pass `--aligned_depth_dir depths_aligned_pro2` to
+`train.py`. Match the alignment's eval setting and `--rescale-units` to the
+training split and scale. The existing `masks_aligned/` inputs are still needed
+when the training launcher enables multiview masks.
