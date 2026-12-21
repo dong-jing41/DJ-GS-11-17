@@ -53,6 +53,7 @@ class ModelParams(ParamGroup):
         self._model_path = ""
         self._images = "images"
         self.aligned_depth_dir = "depths_aligned"
+        self.aligned_mask_dir = "masks_aligned"
         self._resolution = -1
         self._white_background = False
         self.data_device = "cuda"
@@ -104,6 +105,17 @@ class OptimizationParams(ParamGroup):
         self.densify_from_iter = 500
         self.densify_until_iter = 15_000
         self.densify_grad_threshold = 0.0002
+        # Optional physics/depth-aware density control (off by default).
+        self.use_physics_density = False
+        self.physics_density_mode = "joint"
+        self.physics_density_lambda = 0.5
+        self.physics_density_max_weight = 1.5
+        self.physics_density_start_iter = 11000
+        self.physics_density_warmup = 1000
+        self.physics_density_depth_sigma = 0.2
+        self.physics_density_min_confidence = 0.3
+        self.physics_density_surface_tol = 0.2
+        self.physics_density_min_alpha = 0.5
         self.random_background = False
      
         self.do_isotropic = False

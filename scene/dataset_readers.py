@@ -82,7 +82,7 @@ def in_bounds(xyz, scene_bounds_xxyyzz):
     return True
 
 
-def readColmapCameras(cam_extrinsics, cam_intrinsics, images_folder, scale_xyz=1.0, scene_bounds_xxyyzz=None, aligned_depth_dir="depths_aligned", source_path=None):
+def readColmapCameras(cam_extrinsics, cam_intrinsics, images_folder, scale_xyz=1.0, scene_bounds_xxyyzz=None, aligned_depth_dir="depths_aligned", source_path=None, aligned_mask_dir="masks_aligned"):
     cam_infos = []
     num_skipped = 0
     for idx, key in enumerate(cam_extrinsics):
@@ -275,7 +275,7 @@ def readColmapCameras(cam_extrinsics, cam_intrinsics, images_folder, scale_xyz=1
                 )
 
             mask_path = (
-                scene_root / "masks_aligned"
+                scene_root / aligned_mask_dir
                 / (Path(extr.name).stem + ".png")
             )
 
@@ -395,7 +395,7 @@ SEATHRU_NERF_DATASET = {
     },
 }
 
-def readColmapSceneInfo(path, images, eval, llffhold=8, subsample=0, skip_first=0, start_cam=-1, end_cam=-1, rescale_units=1, scene_bounds_xxyyzz=None, aligned_depth_dir="depths_aligned"):
+def readColmapSceneInfo(path, images, eval, llffhold=8, subsample=0, skip_first=0, start_cam=-1, end_cam=-1, rescale_units=1, scene_bounds_xxyyzz=None, aligned_depth_dir="depths_aligned", aligned_mask_dir="masks_aligned"):
     try:
         cameras_extrinsic_file = os.path.join(path, "sparse/0", "images.bin")
         cameras_intrinsic_file = os.path.join(path, "sparse/0", "cameras.bin")
@@ -408,7 +408,7 @@ def readColmapSceneInfo(path, images, eval, llffhold=8, subsample=0, skip_first=
         cam_intrinsics = read_intrinsics_text(cameras_intrinsic_file)
 
     reading_dir = "images" if images == None else images
-    cam_infos_unsorted = readColmapCameras(cam_extrinsics=cam_extrinsics, cam_intrinsics=cam_intrinsics, images_folder=os.path.join(path, reading_dir), scale_xyz=rescale_units, scene_bounds_xxyyzz=scene_bounds_xxyyzz, aligned_depth_dir=aligned_depth_dir, source_path=path)
+    cam_infos_unsorted = readColmapCameras(cam_extrinsics=cam_extrinsics, cam_intrinsics=cam_intrinsics, images_folder=os.path.join(path, reading_dir), scale_xyz=rescale_units, scene_bounds_xxyyzz=scene_bounds_xxyyzz, aligned_depth_dir=aligned_depth_dir, source_path=path, aligned_mask_dir=aligned_mask_dir)
     cam_infos = sorted(cam_infos_unsorted.copy(), key = lambda x : x.image_name)
 
     dataset = None

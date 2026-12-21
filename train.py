@@ -88,6 +88,9 @@ from lpipsPyTorch import lpips
 from metrics import readImages, read_image
 from render_uw import estimate_atmospheric_light, render_set
 from utils.sh_utils import SH2RGB
+from utils.physics_density_control import (
+    DensityDiagnostics, compute_density_weights, ramp_strength, validate_density_options,
+)
 
 def training(model_params, opt_params, pipe_params, testing_iterations, saving_iterations, checkpoint_iterations, checkpoint, debug_from):
     
@@ -103,6 +106,10 @@ def training(model_params, opt_params, pipe_params, testing_iterations, saving_i
         print(f"boundaries for camera/pcd: {scene_bounds_xxyyzz}")
         model_params.scene_bounds_xxyyzz = scene_bounds_xxyyzz
 
+    validate_density_options(opt_params)
+    if opt_params.use_physics_density and checkpoint:
+        raise ValueError("Start a fresh run for physics-density experiments; the legacy resume loop does not restore the density schedule.")
+    density_diagnostics = DensityDiagnostics() if opt_params.use_physics_density else None
     first_iter = 0
     tb_writer = prepare_output_and_logger(model_params)
     gaussians = GaussianModel(model_params.sh_degree, opt_params.do_isotropic)
@@ -871,68 +878,69 @@ def training(model_params, opt_params, pipe_params, testing_iterations, saving_i
 
             #     if mask_gt.max() > 1.1: mask_gt = mask_gt / 255.0
             #if getattr(viewpoint_cam, "original_depth_image", None) is not None:
-            if (
-                opt_params.mono_grad_lambda > 0
-                and getattr(viewpoint_cam, "original_depth_image", None) is not None
-            ):
-                depth_v2_gt = viewpoint_cam.original_depth_image.cuda()
+        # Depth-prior gradient supervision is independent of the RGB depth-weighted L1 switch.
+        if (
+            opt_params.mono_grad_lambda > 0
+            and getattr(viewpoint_cam, "original_depth_image", None) is not None
+        ):
+            depth_v2_gt = viewpoint_cam.original_depth_image.cuda()
 
-                if depth_v2_gt.ndim == 2:
-                    depth_v2_gt = depth_v2_gt.unsqueeze(0)
+            if depth_v2_gt.ndim == 2:
+                depth_v2_gt = depth_v2_gt.unsqueeze(0)
 
-                # # Only check depth validity; do not use multi-view support.
-                # mask_gt = (
-                #     torch.isfinite(depth_v2_gt) & (depth_v2_gt > 0)
-                # ).to(dtype=depth_image.dtype)
-                #10.14==============================================
-                # Use multi-view support and valid prior depths.
-                support_mask = getattr(viewpoint_cam, "wat3r_mask", None)
-                if support_mask is None:
-                    raise RuntimeError("Missing multi-view support mask")
+            # # Only check depth validity; do not use multi-view support.
+            # mask_gt = (
+            #     torch.isfinite(depth_v2_gt) & (depth_v2_gt > 0)
+            # ).to(dtype=depth_image.dtype)
+            #10.14==============================================
+            # Use multi-view support and valid prior depths.
+            support_mask = getattr(viewpoint_cam, "wat3r_mask", None)
+            if support_mask is None:
+                raise RuntimeError("Missing multi-view support mask")
 
-                mask_gt = support_mask.to(
-                    device=depth_image.device,
-                    dtype=depth_image.dtype,
+            mask_gt = support_mask.to(
+                device=depth_image.device,
+                dtype=depth_image.dtype,
+            )
+
+            if mask_gt.ndim == 2:
+                mask_gt = mask_gt.unsqueeze(0)
+
+            if mask_gt.shape != depth_v2_gt.shape:
+                raise ValueError(
+                    f"Mask/prior shape mismatch: "
+                    f"{tuple(mask_gt.shape)} vs {tuple(depth_v2_gt.shape)}"
                 )
 
-                if mask_gt.ndim == 2:
-                    mask_gt = mask_gt.unsqueeze(0)
+            if mask_gt.max().item() > 1.1:
+                mask_gt = mask_gt / 255.0
 
-                if mask_gt.shape != depth_v2_gt.shape:
-                    raise ValueError(
-                        f"Mask/prior shape mismatch: "
-                        f"{tuple(mask_gt.shape)} vs {tuple(depth_v2_gt.shape)}"
-                    )
+            valid_depth = (
+                torch.isfinite(depth_v2_gt) & (depth_v2_gt > 0)
+            )
+            mask_gt = (mask_gt > 0.5).to(depth_image.dtype)
+            mask_gt = mask_gt * valid_depth.to(depth_image.dtype)
+            #10.17===========================================
+            if not opt_params.use_multiview_mask:
+                mask_gt = valid_depth.to(depth_image.dtype)
+            #===================================================
 
-                if mask_gt.max().item() > 1.1:
-                    mask_gt = mask_gt / 255.0
+            # bg_mask = 1.0 - mask_gt
+            # floater_loss = (image_alpha * bg_mask).mean()
 
-                valid_depth = (
-                    torch.isfinite(depth_v2_gt) & (depth_v2_gt > 0)
-                )
-                mask_gt = (mask_gt > 0.5).to(depth_image.dtype)
-                mask_gt = mask_gt * valid_depth.to(depth_image.dtype)
-                #10.17===========================================
-                if not opt_params.use_multiview_mask:
-                    mask_gt = valid_depth.to(depth_image.dtype)
-                #===================================================
+            norm_render_depth = depth_image / (depth_image.mean() + 1e-5)
+            norm_v2_depth = depth_v2_gt / (depth_v2_gt.mean() + 1e-5)
+            mono_grad_loss = depth_gradient_loss(norm_render_depth, norm_v2_depth, mask=mask_gt)
 
-                # bg_mask = 1.0 - mask_gt
-                # floater_loss = (image_alpha * bg_mask).mean()
+            # transmission_weight = torch.exp(-depth_image.detach() / 5.0)
+            # final_mask = mask_gt * transmission_weight
+            # #1
+            # mono_depth_loss = mask_weighted_l1_loss(depth_image, depth_v2_gt, final_mask)
+            # #2.
+            # mono_grad_loss = depth_gradient_loss(depth_image, depth_v2_gt, mask=final_mask)
 
-                norm_render_depth = depth_image / (depth_image.mean() + 1e-5)
-                norm_v2_depth = depth_v2_gt / (depth_v2_gt.mean() + 1e-5)
-                mono_grad_loss = depth_gradient_loss(norm_render_depth, norm_v2_depth, mask=mask_gt)
-
-                # transmission_weight = torch.exp(-depth_image.detach() / 5.0)
-                # final_mask = mask_gt * transmission_weight
-                # #1
-                # mono_depth_loss = mask_weighted_l1_loss(depth_image, depth_v2_gt, final_mask)
-                # #2.
-                # mono_grad_loss = depth_gradient_loss(depth_image, depth_v2_gt, mask=final_mask)
-
-                #loss = loss + 0.01 * floater_loss + 0.05 * mono_grad_loss
-                loss = loss + opt_params.mono_grad_lambda * mono_grad_loss
+            #loss = loss + 0.01 * floater_loss + 0.05 * mono_grad_loss
+            loss = loss + opt_params.mono_grad_lambda * mono_grad_loss
             #=============================================================
                 # Final diagnostic: stop before backward and optimizer updates.
         # if iteration == 1:
@@ -1422,15 +1430,34 @@ def training(model_params, opt_params, pipe_params, testing_iterations, saving_i
 
             # Densification
             if iteration < opt_params.densify_until_iter:
+                density_weights = None
+                if (density_diagnostics is not None
+                        and (iteration < opt_params.freeze_gs_from_iter
+                             or iteration >= opt_params.unfreeze_gs_from_iter)
+                        and iteration >= opt_params.physics_density_start_iter
+                        and at_inited and bs_inited
+                        and opt_params.do_seathru and not opt_params.disable_attenuation
+                        and iteration > opt_params.seathru_from_iter):
+                    density_weights, density_stats = compute_density_weights(
+                        gaussians.get_xyz, visibility_filter, viewpoint_cam,
+                        render_depth_pkg["render"][0], render_depth_pkg["alpha"], bg,
+                        attenuation_map, depth_image, opt_params,
+                        strength=ramp_strength(iteration, opt_params.physics_density_start_iter,
+                                               opt_params.physics_density_warmup),
+                    )
+                    density_diagnostics.add(density_stats)
                 if iteration < opt_params.freeze_gs_from_iter:
                     # Keep track of max radii in image-space for pruning
                     gaussians.max_radii2D[visibility_filter] = torch.max(gaussians.max_radii2D[visibility_filter], radii[visibility_filter])
-                    gaussians.add_densification_stats(viewspace_point_tensor, visibility_filter)
+                    gaussians.add_densification_stats(viewspace_point_tensor, visibility_filter, density_weights=density_weights)
 
                     if iteration % opt_params.densification_interval == 0:
                         size_threshold = 20 if iteration > opt_params.opacity_reset_interval else None
                         if iteration > opt_params.densify_from_iter:
+                            points_before_density = gaussians.get_xyz.shape[0] if density_diagnostics is not None else 0
                             gaussians.densify_and_prune(opt_params.densify_grad_threshold, 0.005, scene.cameras_extent, size_threshold)
+                            if density_diagnostics is not None:
+                                density_diagnostics.report(iteration, points_before_density, gaussians.get_xyz.shape[0], tb_writer)
 
                     if iteration % opt_params.opacity_reset_interval == 0 or (model_params.white_background and iteration == opt_params.densify_from_iter):
                         print(f"[{iteration}] opacity reset")
@@ -1438,12 +1465,15 @@ def training(model_params, opt_params, pipe_params, testing_iterations, saving_i
                 elif iteration >= opt_params.unfreeze_gs_from_iter:
                     # Keep track of max radii in image-space for pruning
                     gaussians.max_radii2D[visibility_filter] = torch.max(gaussians.max_radii2D[visibility_filter], radii[visibility_filter])
-                    gaussians.add_densification_stats(viewspace_point_tensor, visibility_filter)
+                    gaussians.add_densification_stats(viewspace_point_tensor, visibility_filter, density_weights=density_weights)
 
                     if iteration % opt_params.densification_interval == 0:
                         size_threshold = 20 if iteration > opt_params.opacity_reset_interval else None
                         if iteration > opt_params.densify_from_iter:
+                            points_before_density = gaussians.get_xyz.shape[0] if density_diagnostics is not None else 0
                             gaussians.densify_and_prune(opt_params.scale_grad_threshold * opt_params.densify_grad_threshold, 0.005, scene.cameras_extent, size_threshold)
+                            if density_diagnostics is not None:
+                                density_diagnostics.report(iteration, points_before_density, gaussians.get_xyz.shape[0], tb_writer)
 
                     if iteration % opt_params.opacity_reset_interval == 0 or (model_params.white_background and iteration == opt_params.densify_from_iter):
                         print(f"[{iteration}] opacity reset")

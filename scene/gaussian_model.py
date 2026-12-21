@@ -467,6 +467,15 @@ class GaussianModel:
 
         torch.cuda.empty_cache()
 
-    def add_densification_stats(self, viewspace_point_tensor, update_filter):
-        self.xyz_gradient_accum[update_filter] += torch.norm(viewspace_point_tensor.grad[update_filter,:2], dim=-1, keepdim=True)
+    def add_densification_stats(self, viewspace_point_tensor, update_filter, density_weights=None):
+        if density_weights is None:
+            # Preserve the original ADC accumulation exactly.
+            self.xyz_gradient_accum[update_filter] += torch.norm(viewspace_point_tensor.grad[update_filter,:2], dim=-1, keepdim=True)
+        else:
+            # Only modify density statistics, never .grad or the optimizer.
+            grad = torch.norm(viewspace_point_tensor.grad[update_filter,:2], dim=-1, keepdim=True)
+            if density_weights.shape != grad.shape:
+                raise ValueError("Density weights must match visible Gaussian gradients")
+            grad = torch.where(torch.isfinite(grad), grad, 0.0)
+            self.xyz_gradient_accum[update_filter] += grad * density_weights.detach().to(grad)
         self.denom[update_filter] += 1
